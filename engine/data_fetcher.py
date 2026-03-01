@@ -177,16 +177,35 @@ def fetch_satellite(config: dict) -> list[dict]:
                 nir = nir.rio.reproject_match(red)
                 valid = (red > 0) & (nir > 0)
                 red_v, nir_v = red.where(valid), nir.where(valid)
+
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    # 3. Store the values in the array for that date
-                    daily_aggregates[date_key]["ndvis"].append(
-                        float(np.nanmean(((nir_v - red_v) / (nir_v + red_v)).values))
-                    )
-                    daily_aggregates[date_key]["pssrs"].append(
-                        float(np.nanmean((nir_v / red_v).values))
-                    )
-            except Exception:
+
+                    # --- THE FARMLAND FILTER ---
+                    # Calculate raw NDVI and PSSR arrays
+                    ndvi_array = (nir_v - red_v) / (nir_v + red_v)
+                    pssr_array = nir_v / red_v
+
+                    # Flatten and filter out non-farmland (NDVI < 0.2)
+                    # This removes houses, roads, and bare dirt from the calculation
+                    ndvi_values = ndvi_array.values.flatten()
+                    pssr_values = pssr_array.values.flatten()
+
+                    mask = (ndvi_values > 0.2) & (~np.isnan(ndvi_values))
+                    filtered_ndvi = ndvi_values[mask]
+                    filtered_pssr = pssr_values[mask]
+
+                    if filtered_ndvi.size > 0:
+                        daily_aggregates[date_key]["ndvis"].append(
+                            float(np.nanmean(filtered_ndvi))
+                        )
+                        daily_aggregates[date_key]["pssrs"].append(
+                            float(np.nanmean(filtered_pssr))
+                        )
+                    # ---------------------------
+
+            except Exception as e:
+                # print(f"      [DEBUG] Optical skip: {e}")
                 pass
 
         search_sar = catalog.search(
@@ -212,7 +231,9 @@ def fetch_satellite(config: dict) -> list[dict]:
                 vv_v, vh_v = vv.where(valid), vh.where(valid)
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    # 3. Store the values in the array for that date
+
+                    # Radar doesn't need an NDVI filter as it measures structure
+                    # We store the average of valid radar pixels for this chunk
                     daily_aggregates[date_key]["vh_vvs"].append(
                         float(np.nanmean((vh_v / vv_v).values))
                     )
