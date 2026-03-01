@@ -1,0 +1,73 @@
+{
+  "commodity_name": "Black Sea Wheat",
+  "bbox": [28.0, 43.8, 31.5, 47.2],
+  "latitude": 45.5,
+  "longitude": 29.8,
+  "lookback_days": 60,
+  "thresholds": {
+    "frost_c": -2.0,
+    "drought_temp_c": 28.0,
+    "drought_precip_max_mm": 10.0,
+    "z_score_trigger": 1.0
+  },
+  "causal_matrix": {
+    "SCENARIO_A": {
+      "Description": "Crop Failure (NDVI < Mean). Supply shock, high COGS, collapsed shipping volume.",
+      "Trades": [
+        {
+          "Ticker": "TTS",
+          "Exchange": "BVB",
+          "Action": "SHORT",
+          "Rationale": "Throughput collapse at Constanța terminals; barges sit idle."
+        },
+        {
+          "Ticker": "EDRY",
+          "Exchange": "Nasdaq",
+          "Action": "SHORT",
+          "Rationale": "Small-cap Mediterranean freight pure-play; spot rates crash without grain."
+        },
+        {
+          "Ticker": "ARYN",
+          "Exchange": "SIX",
+          "Action": "SHORT",
+          "Rationale": "Bakery margin squeeze; $c_w$ coefficient (0.4-0.6) drives COGS spike."
+        },
+        {
+          "Ticker": "SLCE3",
+          "Exchange": "B3",
+          "Action": "LONG",
+          "Rationale": "Global substitute play; buyers pivot to Brazilian corn/maize."
+        }
+      ]
+    },
+    "SCENARIO_B": {
+      "Description": "Bumper Crop (NDVI > Mean). Massive export volume, margin expansion for millers.",
+      "Trades": [
+        {
+          "Ticker": "TTS",
+          "Exchange": "BVB",
+          "Action": "LONG",
+          "Rationale": "Max utilization of Danube riverine fleet and storage 'carry'."
+        },
+        {
+          "Ticker": "SBLK",
+          "Exchange": "Nasdaq",
+          "Action": "LONG",
+          "Rationale": "Scale advantage in Supramax/Ultramax spot market for grain surplus."
+        },
+        {
+          "Ticker": "NWL",
+          "Exchange": "BIT",
+          "Action": "LONG",
+          "Rationale": "Pasta margin expansion; sticky retail prices vs collapsing wheat COGS."
+        },
+        {
+          "Ticker": "MAK",
+          "Exchange": "WSE",
+          "Action": "LONG",
+          "Rationale": "Polish niche miller/baker; high sensitivity to regional yield glut."
+        }
+      ]
+    }
+  }
+}

@@ -3,7 +3,7 @@ name: Global Quant Portfolio
 # Runs daily at 12:00 UTC (8:00 AM EST) and allows manual clicking
 on:
   schedule:
-    - cron: "0 8 * * *"
+    - cron: "0 5 * * *"
   workflow_dispatch:
 
 jobs:
