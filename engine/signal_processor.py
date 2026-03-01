@@ -2,6 +2,7 @@ import os
 import requests
 import pandas as pd
 import numpy as np
+import uuid
 from datetime import timedelta
 from sqlalchemy import create_engine, pool
 
