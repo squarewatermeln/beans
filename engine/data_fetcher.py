@@ -2,6 +2,7 @@ import warnings
 import requests
 import rasterio
 import numpy as np
+import time
 import pandas as pd
 import planetary_computer as pc
 import rioxarray  # noqa: F401
@@ -23,7 +24,6 @@ def _build_time_range(config: dict) -> str:
 
 
 def fetch_weather(config: dict) -> list[dict]:
-    # THE FIX: We disguise the bot as a normal Google Chrome browser so Open-Meteo doesn't block it
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
     }
@@ -48,12 +48,29 @@ def fetch_weather(config: dict) -> list[dict]:
             "timezone": "UTC",
         }
 
-    try:
-        # THE FIX: Strict 15-second timeout so it can never hang forever
-        resp = requests.get(url, params=params, headers=headers, timeout=15)
-        resp.raise_for_status()
-    except Exception as e:
-        print(f"  [ERROR] Open-Meteo API failed or timed out: {e}")
+    # THE FIX: 3-Strike Retry Logic with Exponential Backoff
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            # Bumped timeout to 30 seconds
+            resp = requests.get(url, params=params, headers=headers, timeout=30)
+            resp.raise_for_status()
+            break  # If successful, break out of the retry loop immediately!
+        except requests.exceptions.Timeout:
+            print(
+                f"  [WARN] Open-Meteo timed out (Attempt {attempt + 1}/{max_retries}). Retrying..."
+            )
+            import time  # Ensure time is available
+
+            time.sleep(2**attempt)  # Sleeps for 1s, then 2s, then 4s...
+        except Exception as e:
+            print(f"  [ERROR] Open-Meteo API failed with a critical error: {e}")
+            return []
+    else:
+        # This 'else' belongs to the 'for' loop. It only triggers if all 3 retries fail.
+        print(
+            f"  [ERROR] Open-Meteo completely unresponsive after {max_retries} attempts. Skipping weather."
+        )
         return []
 
     data = resp.json().get("hourly", {})
