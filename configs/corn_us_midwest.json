@@ -1,0 +1,73 @@
+{
+  "commodity_name": "US Midwest Corn",
+  "bbox": [-94.5, 39.5, -88.0, 43.0],
+  "latitude": 41.5,
+  "longitude": -91.0,
+  "lookback_days": 60,
+  "thresholds": {
+    "frost_c": 0.0,
+    "drought_temp_c": 35.0,
+    "drought_precip_max_mm": 15.0,
+    "z_score_trigger": 1.0
+  },
+  "causal_matrix": {
+    "SCENARIO_A": {
+      "Description": "Crop Failure (Flash Drought / Heat Dome). Empty elevators, negative crush margins, spiking feed costs.",
+      "Trades": [
+        {
+          "Ticker": "ANDE",
+          "Exchange": "Nasdaq",
+          "Action": "SHORT",
+          "Rationale": "Grain elevators sit empty; zero basis appreciation opportunities."
+        },
+        {
+          "Ticker": "GPRE",
+          "Exchange": "Nasdaq",
+          "Action": "SHORT",
+          "Rationale": "Ethanol crush margin turns negative as localized corn basis explodes."
+        },
+        {
+          "Ticker": "PPC",
+          "Exchange": "Nasdaq",
+          "Action": "SHORT",
+          "Rationale": "Poultry processor margins collapse due to spiking corn feed costs."
+        },
+        {
+          "Ticker": "KEX",
+          "Exchange": "NYSE",
+          "Action": "SHORT",
+          "Rationale": "Mississippi River drought restricts barge drafts; zero export volume."
+        }
+      ]
+    },
+    "SCENARIO_B": {
+      "Description": "Bumper Crop (Ideal Rainfall). Massive physical volume, record ethanol margins, cheap animal feed.",
+      "Trades": [
+        {
+          "Ticker": "UAN",
+          "Exchange": "NYSE",
+          "Action": "LONG",
+          "Rationale": "Massive nitrogen replenishment required after record 230 bpa harvest."
+        },
+        {
+          "Ticker": "TITN",
+          "Exchange": "Nasdaq",
+          "Action": "LONG",
+          "Rationale": "Wealthy farmers utilize Section 179 tax deductions on new tractors."
+        },
+        {
+          "Ticker": "REX",
+          "Exchange": "NYSE",
+          "Action": "LONG",
+          "Rationale": "Debt-free ethanol producer captures massive margin on dirt-cheap corn."
+        },
+        {
+          "Ticker": "CALM",
+          "Exchange": "Nasdaq",
+          "Action": "LONG",
+          "Rationale": "Sticky retail egg prices vs collapsing corn feed costs equals margin expansion."
+        }
+      ]
+    }
+  }
+}
