@@ -287,7 +287,14 @@ def backfill_5yr_history(config: dict, current_date: datetime):
         print(f"    -> Fetching baseline for {target_year} ({time_range})...")
 
         daily_aggregates = {}
-        for s_box in grid_bboxes:
+
+        # --- ADDED VERBOSE PRINTING HERE ---
+        total_chunks = len(grid_bboxes)
+        for chunk_idx, s_box in enumerate(grid_bboxes):
+            print(
+                f"      -> [TIME MACHINE {target_year}] Crunching chunk {chunk_idx + 1}/{total_chunks}..."
+            )
+
             search_opt = catalog.search(
                 collections=["sentinel-2-l2a"],
                 bbox=s_box,
@@ -321,7 +328,7 @@ def backfill_5yr_history(config: dict, current_date: datetime):
                             daily_aggregates[date_key]["pssrs"].append(
                                 float(np.nanmean(pssr_array.values.flatten()[mask]))
                             )
-                except Exception:
+                except Exception as e:
                     pass
             time.sleep(2)  # Be polite to Microsoft
 
