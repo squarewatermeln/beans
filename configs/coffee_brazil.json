@@ -1,0 +1,93 @@
+{
+  "commodity_name": "Brazilian Coffee",
+  "bbox": [-47.1, -19.0, -46.8, -18.7],
+  "latitude": -18.94,
+  "longitude": -46.99,
+  "lookback_days": 60,
+  "thresholds": {
+    "frost_c": 8.0,
+    "drought_temp_c": 30.0,
+    "drought_precip_max_mm": 1.0,
+    "z_score_trigger": 1.0
+  },
+  "causal_matrix": {
+    "SCENARIO_A": {
+      "Description": "Crop Failure (Frost/Drought). High 'C' prices, low physical volume.",
+      "Trades": [
+        {
+          "Ticker": "FARM",
+          "Exchange": "Nasdaq",
+          "Action": "SHORT",
+          "Rationale": "COGS explosion due to high green coffee prices."
+        },
+        {
+          "Ticker": "WEST",
+          "Exchange": "Nasdaq",
+          "Action": "SHORT",
+          "Rationale": "EBITDA margin squeeze as input costs rise."
+        },
+        {
+          "Ticker": "RAIL3",
+          "Exchange": "B3",
+          "Action": "SHORT",
+          "Rationale": "Massive volume drop in RTK hitting high fixed costs."
+        },
+        { "Ticker": "STBP3", "Exchange": "B3", "Action": "SHORT", "Rationale": "Port throughput plummets." },
+        {
+          "Ticker": "SXT",
+          "Exchange": "NYSE",
+          "Action": "LONG",
+          "Rationale": "Surge in demand for synthetic vanillin substitutes."
+        },
+        { "Ticker": "TET.L", "Exchange": "LSE", "Action": "LONG", "Rationale": "Pivot to premium natural extracts." },
+        {
+          "Ticker": "SWP.TO",
+          "Exchange": "TSX",
+          "Action": "LONG",
+          "Rationale": "Non-transformational tariff status protects margins."
+        }
+      ]
+    },
+    "SCENARIO_B": {
+      "Description": "Bumper Crop. Low 'C' prices, massive physical volume.",
+      "Trades": [
+        {
+          "Ticker": "STBP3",
+          "Exchange": "B3",
+          "Action": "LONG",
+          "Rationale": "Santos port operates at absolute capacity."
+        },
+        {
+          "Ticker": "RAIL3",
+          "Exchange": "B3",
+          "Action": "LONG",
+          "Rationale": "Modal shift forces massive volumes onto the rails."
+        },
+        {
+          "Ticker": "JSLG3",
+          "Exchange": "B3",
+          "Action": "LONG",
+          "Rationale": "Trucking rates spike for 'last mile' overflow."
+        },
+        {
+          "Ticker": "KEPL3",
+          "Exchange": "B3",
+          "Action": "LONG",
+          "Rationale": "Storage deficit forces rapid CAPEX spending on silos."
+        },
+        {
+          "Ticker": "FHER3",
+          "Exchange": "B3",
+          "Action": "LONG",
+          "Rationale": "Farmers buy massive volumes of maintenance fertilizers."
+        },
+        {
+          "Ticker": "FARM",
+          "Exchange": "Nasdaq",
+          "Action": "LONG",
+          "Rationale": "Margin relief rally as cheap green coffee reduces COGS."
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,73 @@
+{
+  "commodity_name": "Ivory Coast Cocoa",
+  "bbox": [-7.0, 4.5, -6.0, 5.5],
+  "latitude": 4.75,
+  "longitude": -6.64,
+  "lookback_days": 60,
+  "thresholds": {
+    "frost_c": 15.0,
+    "drought_temp_c": 33.0,
+    "drought_precip_max_mm": 5.0,
+    "z_score_trigger": 1.0
+  },
+  "causal_matrix": {
+    "SCENARIO_A": {
+      "Description": "Crop Failure (Harmattan/Disease). Low yield, high cocoa prices.",
+      "Trades": [
+        {
+          "Ticker": "UPL",
+          "Exchange": "NSE/LSE",
+          "Action": "LONG",
+          "Rationale": "Surge in biostimulant demand for yield preservation."
+        },
+        {
+          "Ticker": "AAK",
+          "Exchange": "Stockholm",
+          "Action": "LONG",
+          "Rationale": "Manufacturers pivot to CBE specialty fats as raw cocoa prices spike."
+        },
+        {
+          "Ticker": "GCB",
+          "Exchange": "Bursa",
+          "Action": "SHORT",
+          "Rationale": "Margin compression due to negative crush spread and low bean availability."
+        },
+        {
+          "Ticker": "OGL",
+          "Exchange": "SGX",
+          "Action": "SHORT",
+          "Rationale": "Slower arrivals hit midstream processing volumes."
+        }
+      ]
+    },
+    "SCENARIO_B": {
+      "Description": "Bumper Crop. Ideal weather, massive physical volume, normalizing prices.",
+      "Trades": [
+        {
+          "Ticker": "EGL",
+          "Exchange": "Lisbon",
+          "Action": "LONG",
+          "Rationale": "Port expansions at San Pedro utilized at max capacity."
+        },
+        {
+          "Ticker": "ICL",
+          "Exchange": "NYSE",
+          "Action": "LONG",
+          "Rationale": "Farmers reinvest profits into soil health (Polysulphate)."
+        },
+        {
+          "Ticker": "CLA-B",
+          "Exchange": "Stockholm",
+          "Action": "LONG",
+          "Rationale": "Niche confectioner sees massive margin expansion as cocoa butter costs fall."
+        },
+        {
+          "Ticker": "WWL",
+          "Exchange": "Warsaw",
+          "Action": "LONG",
+          "Rationale": "Pure-play confectioner benefits from cheap raw material input."
+        }
+      ]
+    }
+  }
+}
