@@ -1,6 +1,7 @@
 import os
 import json
 import glob
+import time
 import pandas as pd
 from sqlalchemy import create_engine, pool
 from engine.data_fetcher import fetch_weather, fetch_satellite
@@ -10,7 +11,6 @@ from engine.signal_processor import evaluate_and_execute
 def main():
     print("[INFO] Waking up Quant Engine...")
 
-    # 1. Load all configurations
     config_files = glob.glob("configs/*.json")
     if not config_files:
         print("[ERROR] No configuration files found in /configs/")
@@ -21,7 +21,6 @@ def main():
 
     all_data_records = []
 
-    # 2. Iterate through every crop in the portfolio
     for file_path in config_files:
         with open(file_path, "r") as f:
             config = json.load(f)
@@ -31,13 +30,16 @@ def main():
         print(f" 🌾 INITIALIZING STRATEGY: {commodity}")
         print(f"=========================================")
 
-        # Fetch Data
+        # Fetch Data with explicit breadcrumbs
+        print(f"  [NETWORK] Requesting Open-Meteo weather data...")
         weather_data = fetch_weather(config)
+
+        print(f"  [NETWORK] Requesting Microsoft Planetary Computer STAC catalog...")
         satellite_data = fetch_satellite(config)
 
         crop_records = weather_data + satellite_data
         if not crop_records:
-            print(f"[WARN] No data retrieved for {commodity}")
+            print(f"  [WARN] No data retrieved for {commodity}. Skipping to next.")
             continue
 
         all_data_records.extend(crop_records)
@@ -46,7 +48,11 @@ def main():
         df_crop = pd.DataFrame(crop_records)
         evaluate_and_execute(df_crop, config)
 
-    # 3. Save all data to cloud database
+        # THE FIX: Force the bot to pause before hitting the APIs for the next crop
+        print(f"  [INFO] Resting for 15 seconds to prevent API rate-limiting...")
+        time.sleep(15)
+
+    # Save all data to cloud database
     if engine and all_data_records:
         print("\n[INFO] Syncing all portfolio telemetry to Supabase...")
         df_all = pd.DataFrame(all_data_records)
