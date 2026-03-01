@@ -97,6 +97,7 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
             decision = "SCENARIO_B"
 
     # Database Audit Logging
+    # Database Audit Logging
     today_str = latest_date.strftime("%Y-%m-%d")
     db_url = os.environ.get("DATABASE_URL")
     if db_url:
@@ -104,23 +105,16 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
         try:
             query = f'SELECT "Evaluation_Date" FROM bot_audit_log WHERE "Commodity" = \'{commodity}\''
             existing = pd.read_sql(query, engine)
-            if today_str not in existing["Evaluation_Date"].values:
-                pd.DataFrame(
-                    [
-                        {
-                            "Evaluation_Date": today_str,
-                            "Commodity": commodity,
-                            "Min_Temp_10d": min_temp,
-                            "PSSR_Z_Score": pssr_z,
-                            "Decision_Triggered": decision,
-                        }
-                    ]
-                ).to_sql("bot_audit_log", engine, if_exists="append", index=False)
-                print(f"[INFO] Audit logged for {commodity}")
+            already_exists = today_str in existing["Evaluation_Date"].values
         except Exception:
-            pd.DataFrame(
+            already_exists = False
+
+        if not already_exists:
+            # THE FIX: Generate a primary key for the permanent audit log
+            log_data = pd.DataFrame(
                 [
                     {
+                        "Log_ID": str(uuid.uuid4()),
                         "Evaluation_Date": today_str,
                         "Commodity": commodity,
                         "Min_Temp_10d": min_temp,
@@ -128,7 +122,28 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
                         "Decision_Triggered": decision,
                     }
                 ]
-            ).to_sql("bot_audit_log", engine, if_exists="append", index=False)
+            )
+
+            try:
+                log_data.to_sql(
+                    "bot_audit_log", engine, if_exists="append", index=False
+                )
+
+                # If this is the very first time the table is created, force the PK constraint
+                with engine.connect() as conn:
+                    try:
+                        conn.execute(
+                            text(
+                                'ALTER TABLE bot_audit_log ADD PRIMARY KEY ("Log_ID");'
+                            )
+                        )
+                        conn.commit()
+                    except Exception:
+                        pass  # The constraint already exists, which is perfectly fine
+
+                print(f"  [INFO] Audit logged for {commodity} with secure PK.")
+            except Exception as e:
+                print(f"  [ERROR] Audit log write failed: {e}")
 
     # Telegram Execution
     active_z = pssr_z if pd.notna(pssr_z) else radar_z

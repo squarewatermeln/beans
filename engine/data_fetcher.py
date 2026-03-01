@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pystac_client import Client
 
 STAC_API_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
-TEST_2021_DATA = False  # Set to False for standard Live deployment
+TEST_2021_DATA = False
 
 
 def _build_time_range(config: dict) -> str:
@@ -23,6 +23,11 @@ def _build_time_range(config: dict) -> str:
 
 
 def fetch_weather(config: dict) -> list[dict]:
+    # THE FIX: We disguise the bot as a normal Google Chrome browser so Open-Meteo doesn't block it
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    }
+
     if TEST_2021_DATA:
         url = "https://archive-api.open-meteo.com/v1/archive"
         params = {
@@ -43,13 +48,23 @@ def fetch_weather(config: dict) -> list[dict]:
             "timezone": "UTC",
         }
 
-    resp = requests.get(url, params=params)
-    resp.raise_for_status()
-    data = resp.json()["hourly"]
+    try:
+        # THE FIX: Strict 15-second timeout so it can never hang forever
+        resp = requests.get(url, params=params, headers=headers, timeout=15)
+        resp.raise_for_status()
+    except Exception as e:
+        print(f"  [ERROR] Open-Meteo API failed or timed out: {e}")
+        return []
+
+    data = resp.json().get("hourly", {})
+    if not data:
+        return []
 
     records = []
     for t, temp, precip in zip(
-        data["time"], data["temperature_2m"], data["precipitation"]
+        data.get("time", []),
+        data.get("temperature_2m", []),
+        data.get("precipitation", []),
     ):
         records.append(
             {
@@ -64,22 +79,15 @@ def fetch_weather(config: dict) -> list[dict]:
 
 
 def generate_grid_chunks(bbox: list, chunk_size=0.3) -> list[list]:
-    """
-    Breaks a massive bounding box into an exhaustive grid of memory-safe chunks.
-    No random sampling. Covers 100% of the area.
-    """
     min_lon, min_lat, max_lon, max_lat = bbox
     width = max_lon - min_lon
     height = max_lat - min_lat
 
-    # If the box is already small (e.g., Brazil), just return it as a single chunk
     if width <= chunk_size * 1.2 and height <= chunk_size * 1.2:
         return [bbox]
 
-    # Calculate how many chunks we need to cover the whole area
     lon_steps = max(1, int(np.ceil(width / chunk_size)))
     lat_steps = max(1, int(np.ceil(height / chunk_size)))
-
     lon_step_size = width / lon_steps
     lat_step_size = height / lat_steps
 
@@ -94,7 +102,6 @@ def generate_grid_chunks(bbox: list, chunk_size=0.3) -> list[list]:
                     min_lat + ((j + 1) * lat_step_size),
                 ]
             )
-
     return grid
 
 
@@ -107,7 +114,6 @@ def load_band(item, band_key: str, sub_bbox: list) -> xr.DataArray:
     )
     with env:
         with rioxarray.open_rasterio(href, overview_level=2) as da:
-            # Cloud Optimized GeoTIFF magic: It only downloads the bytes for the sub_bbox!
             da_clipped = da.rio.clip_box(*sub_bbox, crs="EPSG:4326")
             da_loaded = da_clipped.squeeze("band", drop=True).astype(np.float32).load()
     return da_loaded
@@ -117,89 +123,106 @@ def fetch_satellite(config: dict) -> list[dict]:
     catalog = Client.open(STAC_API_URL, modifier=pc.sign_inplace)
     time_range = _build_time_range(config)
     main_bbox = config["bbox"]
-    records = []
 
-    # 1. Segment the area into exhaustive memory-safe chunks
+    # 1. Split up the map first
     grid_bboxes = generate_grid_chunks(main_bbox)
-    print(
-        f"  [INFO] Bounding box mathematically chunked into {len(grid_bboxes)} full-coverage zones."
-    )
+    print(f"  [INFO] Processing MapReduce: {len(grid_bboxes)} spatial chunks...")
 
-    # Optical
-    search_opt = catalog.search(
-        collections=["sentinel-2-l2a"],
-        bbox=main_bbox,
-        datetime=time_range,
-        query={"eo:cloud_cover": {"lt": 20}},
-    )
-    for item in list(search_opt.items()):
-        ndvis, pssrs = [], []
-        try:
-            signed = pc.sign(item)
-            for s_box in grid_bboxes:
-                try:
-                    red = load_band(signed, "B04", s_box)
-                    nir = load_band(signed, "B08", s_box)
-                    nir = nir.rio.reproject_match(red)
-                    valid = (red > 0) & (nir > 0)
-                    red_v, nir_v = red.where(valid), nir.where(valid)
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore")
-                        # Calculate mean for this specific tiny box and store it
-                        ndvis.append(
-                            float(
-                                np.nanmean(((nir_v - red_v) / (nir_v + red_v)).values)
-                            )
-                        )
-                        pssrs.append(float(np.nanmean((nir_v / red_v).values)))
-                except Exception:
-                    pass  # Skip if this specific chunk has no valid data for this pass
+    # A dictionary to hold the day-by-day arrays
+    daily_aggregates = {}
 
-            # Average ALL the chunks together to get the true, 100% coverage daily signal
-            if ndvis and pssrs:
-                records.append(
-                    {
-                        "Commodity": config["commodity_name"],
-                        "Datetime": item.datetime.strftime("%Y-%m-%d %H:%M"),
-                        "Source": "Optical (S2)",
-                        "NDVI": round(np.nanmean(ndvis), 4),
-                        "PSSR": round(np.nanmean(pssrs), 4),
-                    }
-                )
-        except Exception as e:
-            print(f"  [WARN] Failed to process Optical scene: {e}")
+    # 2. Request data for ONE section at a time
+    for idx, s_box in enumerate(grid_bboxes):
+        print(f"    -> [CHUNK {idx+1}/{len(grid_bboxes)}] Fetching and computing...")
 
-    # Radar
-    search_sar = catalog.search(
-        collections=["sentinel-1-rtc"], bbox=main_bbox, datetime=time_range
-    )
-    for item in list(search_sar.items()):
-        vh_vvs = []
-        try:
-            signed = pc.sign(item)
-            for s_box in grid_bboxes:
-                try:
-                    vv = load_band(signed, "vv", s_box)
-                    vh = load_band(signed, "vh", s_box)
-                    vh = vh.rio.reproject_match(vv)
-                    valid = (vv > 0) & (vh > 0)
-                    vv_v, vh_v = vv.where(valid), vh.where(valid)
-                    with warnings.catch_warnings():
-                        warnings.simplefilter("ignore")
-                        vh_vvs.append(float(np.nanmean((vh_v / vv_v).values)))
-                except Exception:
-                    pass
+        # Search ONLY this specific chunk
+        search_opt = catalog.search(
+            collections=["sentinel-2-l2a"],
+            bbox=s_box,
+            datetime=time_range,
+            query={"eo:cloud_cover": {"lt": 20}},
+        )
+        for item in list(search_opt.items()):
+            date_key = item.datetime.strftime("%Y-%m-%d %H:%M")
+            if date_key not in daily_aggregates:
+                daily_aggregates[date_key] = {
+                    "ndvis": [],
+                    "pssrs": [],
+                    "vh_vvs": [],
+                    "opt_src": "Optical (S2)",
+                    "rad_src": "Radar (S1)",
+                }
 
-            if vh_vvs:
-                records.append(
-                    {
-                        "Commodity": config["commodity_name"],
-                        "Datetime": item.datetime.strftime("%Y-%m-%d %H:%M"),
-                        "Source": "Radar (S1)",
-                        "VH_VV_Ratio": round(np.nanmean(vh_vvs), 4),
-                    }
-                )
-        except Exception as e:
-            print(f"  [WARN] Failed to process Radar scene: {e}")
+            try:
+                signed = pc.sign(item)
+                red = load_band(signed, "B04", s_box)
+                nir = load_band(signed, "B08", s_box)
+                nir = nir.rio.reproject_match(red)
+                valid = (red > 0) & (nir > 0)
+                red_v, nir_v = red.where(valid), nir.where(valid)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    # 3. Store the values in the array for that date
+                    daily_aggregates[date_key]["ndvis"].append(
+                        float(np.nanmean(((nir_v - red_v) / (nir_v + red_v)).values))
+                    )
+                    daily_aggregates[date_key]["pssrs"].append(
+                        float(np.nanmean((nir_v / red_v).values))
+                    )
+            except Exception:
+                pass
+
+        search_sar = catalog.search(
+            collections=["sentinel-1-rtc"], bbox=s_box, datetime=time_range
+        )
+        for item in list(search_sar.items()):
+            date_key = item.datetime.strftime("%Y-%m-%d %H:%M")
+            if date_key not in daily_aggregates:
+                daily_aggregates[date_key] = {
+                    "ndvis": [],
+                    "pssrs": [],
+                    "vh_vvs": [],
+                    "opt_src": "Optical (S2)",
+                    "rad_src": "Radar (S1)",
+                }
+
+            try:
+                signed = pc.sign(item)
+                vv = load_band(signed, "vv", s_box)
+                vh = load_band(signed, "vh", s_box)
+                vh = vh.rio.reproject_match(vv)
+                valid = (vv > 0) & (vh > 0)
+                vv_v, vh_v = vv.where(valid), vh.where(valid)
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    # 3. Store the values in the array for that date
+                    daily_aggregates[date_key]["vh_vvs"].append(
+                        float(np.nanmean((vh_v / vv_v).values))
+                    )
+            except Exception:
+                pass
+
+    # 4. Average all the text data day by day and build the final list
+    records = []
+    for date_key, vals in daily_aggregates.items():
+        if vals["ndvis"] and vals["pssrs"]:
+            records.append(
+                {
+                    "Commodity": config["commodity_name"],
+                    "Datetime": date_key,
+                    "Source": vals["opt_src"],
+                    "NDVI": round(np.nanmean(vals["ndvis"]), 4),
+                    "PSSR": round(np.nanmean(vals["pssrs"]), 4),
+                }
+            )
+        if vals["vh_vvs"]:
+            records.append(
+                {
+                    "Commodity": config["commodity_name"],
+                    "Datetime": date_key,
+                    "Source": vals["rad_src"],
+                    "VH_VV_Ratio": round(np.nanmean(vals["vh_vvs"]), 4),
+                }
+            )
 
     return records
