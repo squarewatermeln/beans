@@ -98,7 +98,6 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
             decision = "SCENARIO_B"
 
     # Database Audit Logging
-    # Database Audit Logging
     today_str = latest_date.strftime("%Y-%m-%d")
     db_url = os.environ.get("DATABASE_URL")
     if db_url:
@@ -120,6 +119,7 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
                         "Commodity": commodity,
                         "Min_Temp_10d": min_temp,
                         "PSSR_Z_Score": pssr_z,
+                        "Radar_Z_Score": radar_z,
                         "Decision_Triggered": decision,
                     }
                 ]
