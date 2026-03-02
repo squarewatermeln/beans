@@ -45,7 +45,7 @@ def get_last_processed_date(commodity_name):
 
 
 def write_to_db(records):
-    """Writes the new daily MapReduce chunks directly to the database."""
+    """Writes the new daily MapReduce chunks directly to the database with Deduplication."""
     if not records:
         return
     engine = get_db_engine()
@@ -53,7 +53,35 @@ def write_to_db(records):
         return
     try:
         df = pd.DataFrame(records)
+        commodity = df["Commodity"].iloc[0]
+
+        # --- THE FIX: Deduplication Filter ---
+        # Fetch existing dates from the database to prevent overlap duplication
+        query = f"""SELECT "Datetime", "Source" FROM public.crop_health WHERE "Commodity" = '{commodity}'"""
+        try:
+            existing_df = pd.read_sql(query, engine)
+            if not existing_df.empty:
+                # Create a composite key (Datetime + Source) to compare
+                df["dedup_key"] = df["Datetime"] + "_" + df["Source"]
+                existing_df["dedup_key"] = (
+                    existing_df["Datetime"] + "_" + existing_df["Source"]
+                )
+
+                # Keep only the rows that DO NOT already exist in the database
+                df = df[~df["dedup_key"].isin(existing_df["dedup_key"])].copy()
+                df = df.drop(columns=["dedup_key"])
+        except Exception as e:
+            print(f"  [DB WARN] Deduplication check skipped: {e}")
+
+        # If everything was a duplicate, stop here and don't write anything
+        if df.empty:
+            print("  [DB INFO] Delta fetch complete. No truly new records to append.")
+            return
+        # -------------------------------------
+
+        # Generate primary keys only for the genuinely new records
         df["Record_ID"] = [str(uuid.uuid4()) for _ in range(len(df))]
+
         # Ensure correct column names matching your Supabase table
         cols = [
             "Record_ID",
@@ -74,9 +102,7 @@ def write_to_db(records):
 
         df = df[cols]
         df.to_sql("crop_health", engine, if_exists="append", index=False)
-        print(
-            f"  [DB INFO] Successfully appended {len(records)} new rows to crop_health."
-        )
+        print(f"  [DB INFO] Successfully appended {len(df)} new rows to crop_health.")
     except Exception as e:
         print(f"  [DB ERROR] Failed to write to DB: {e}")
 
