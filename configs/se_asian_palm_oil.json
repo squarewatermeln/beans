@@ -1,0 +1,85 @@
+{
+  "commodity_name": "SE Asia Palm Oil",
+  "bbox": [99.0, -1.5, 104.0, 3.0],
+  "latitude": 0.5,
+  "longitude": 101.5,
+  "lookback_days": 60,
+  "thresholds": {
+    "frost_c": -5.0,
+    "drought_temp_c": 36.0,
+    "drought_precip_max_mm": 40.0,
+    "z_score_trigger": 1.2
+  },
+  "causal_matrix": {
+    "SCENARIO_A": {
+      "Description": "Harvest Disruption (SAR detects standing water/flooding). FFB logistics paralyzed, OER drops, CPO prices spike.",
+      "Trades": [
+        {
+          "Ticker": "5138.KL",
+          "Exchange": "Bursa",
+          "Action": "SHORT",
+          "Rationale": "Hap Seng Plantations: Highly concentrated landbank. Severe flood completely halts Kinabatangan earnings growth."
+        },
+        {
+          "Ticker": "LSIP.JK",
+          "Exchange": "IDX",
+          "Action": "SHORT",
+          "Rationale": "London Sumatra: Aging tree profile requires intensive manual labor, which is displaced by standing water."
+        },
+        {
+          "Ticker": "TBLA.JK",
+          "Exchange": "IDX",
+          "Action": "SHORT",
+          "Rationale": "Tunas Baru Lampung: Midstream margin crush. High feedstock prices cannot be passed on due to domestic price caps."
+        },
+        {
+          "Ticker": "000639.SZ",
+          "Exchange": "SZSE",
+          "Action": "LONG",
+          "Rationale": "Xiwang Foodstuffs: Substitute play. Chinese industrial buyers shift to corn/sunflower oils as palm discount vanishes."
+        },
+        {
+          "Ticker": "GOKUL.NS",
+          "Exchange": "NSE",
+          "Action": "LONG",
+          "Rationale": "Gokul Refoils: Pure soft-oil substitute refiner capturing massive profit growth as palm oil becomes uncompetitive."
+        }
+      ]
+    },
+    "SCENARIO_B": {
+      "Description": "Bumper Crop (Ideal SAR hydrology). Smooth FFB evacuation, peak mill utilization, CPO prices moderate.",
+      "Trades": [
+        {
+          "Ticker": "SIP.BR",
+          "Exchange": "Euronext",
+          "Action": "LONG",
+          "Rationale": "Sipef: Best-in-class upstream proxy capturing explosive volume growth from peak-maturity South Sumatra estates."
+        },
+        {
+          "Ticker": "P8Z.SI",
+          "Exchange": "SGX",
+          "Action": "LONG",
+          "Rationale": "Bumitama Agri: High-beta operational leverage. Captures massive profit by running external FFB through idle mill capacity."
+        },
+        {
+          "Ticker": "M12.SI",
+          "Exchange": "SGX",
+          "Action": "LONG",
+          "Rationale": "Mewah International: Max capacity utilization. Abundant, cheap CPO allows for massive export margin expansion."
+        },
+        {
+          "Ticker": "FINEORG.NS",
+          "Exchange": "NSE",
+          "Action": "LONG",
+          "Rationale": "Fine Organics: Dominant oleochemical player returns to historical 25% EBITDA margins as raw material feedstock costs plummet."
+        },
+        {
+          "Ticker": "BIKAJI.NS",
+          "Exchange": "NSE",
+          "Action": "LONG",
+          "Rationale": "Bikaji Foods: Indian snack king experiences violent margin expansion as 'fry-heavy' palm oil input costs crash."
+        }
+      ]
+    }
+  }
+}
