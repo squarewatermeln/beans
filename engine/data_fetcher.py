@@ -236,6 +236,7 @@ def load_band(item, band_key: str, sub_bbox: list) -> xr.DataArray:
 
 
 # --- UPGRADE: The 5-Year Time Machine ---
+# --- UPGRADE: The 5-Year Time Machine ---
 def backfill_5yr_history(config: dict, current_date: datetime):
     """Fetches the exact 30-day calendar window for the past 5 years."""
     engine = get_db_engine()
@@ -245,19 +246,23 @@ def backfill_5yr_history(config: dict, current_date: datetime):
     month = current_date.month
     commodity = config["commodity_name"]
 
-    # Check if we already have historical data for this month
+    # THE FIX: Cast the text column to a TIMESTAMP so PostgreSQL can extract the month
     query = f"""
         SELECT COUNT(*) as cnt FROM public.crop_health 
         WHERE "Commodity" = '{commodity}' 
-        AND EXTRACT(MONTH FROM "Datetime") = {month}
-        AND EXTRACT(YEAR FROM "Datetime") < {current_date.year}
+        AND EXTRACT(MONTH FROM CAST("Datetime" AS TIMESTAMP)) = {month}
+        AND EXTRACT(YEAR FROM CAST("Datetime" AS TIMESTAMP)) < {current_date.year}
     """
     try:
         df_check = pd.read_sql(query, engine)
         if df_check["cnt"].iloc[0] > 10:  # We already have historical data!
+            print(
+                f"  [TIME MACHINE] 5-Year baseline for Month {month} already exists in DB. Skipping backfill."
+            )
             return
-    except Exception:
-        pass
+    except Exception as e:
+        print(f"  [DB ERROR] Time Machine check failed: {e}")
+        pass  # If the check fails, we proceed to backfill just in case
 
     print(
         f"  [TIME MACHINE] Missing 5-Year historical baseline for Month {month}. Backfilling now..."
@@ -287,9 +292,8 @@ def backfill_5yr_history(config: dict, current_date: datetime):
         print(f"    -> Fetching baseline for {target_year} ({time_range})...")
 
         daily_aggregates = {}
-
-        # --- ADDED VERBOSE PRINTING HERE ---
         total_chunks = len(grid_bboxes)
+
         for chunk_idx, s_box in enumerate(grid_bboxes):
             print(
                 f"      -> [TIME MACHINE {target_year}] Crunching chunk {chunk_idx + 1}/{total_chunks}..."
@@ -328,7 +332,7 @@ def backfill_5yr_history(config: dict, current_date: datetime):
                             daily_aggregates[date_key]["pssrs"].append(
                                 float(np.nanmean(pssr_array.values.flatten()[mask]))
                             )
-                except Exception as e:
+                except Exception:
                     pass
             time.sleep(2)  # Be polite to Microsoft
 
