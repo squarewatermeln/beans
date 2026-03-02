@@ -8,7 +8,66 @@ from datetime import timedelta
 from sqlalchemy import create_engine, pool, text
 
 
-# --- NEW UPGRADE: Media Blindspot (NLP) Scanner ---
+# --- NEW UPGRADE 2.1: Automated Per-Ticker FX Scalpel ---
+# Maps Yahoo Finance exchange suffixes to their local currency vs USD pair
+EXCHANGE_FX_MAP = {
+    "JK": "IDR=X",  # Jakarta (Indonesian Rupiah)
+    "KL": "MYR=X",  # Kuala Lumpur (Malaysian Ringgit)
+    "SI": "SGD=X",  # Singapore (Singapore Dollar)
+    "NS": "INR=X",  # National Stock Exchange India (Rupee)
+    "BO": "INR=X",  # Bombay Stock Exchange (Rupee)
+    "SA": "BRL=X",  # Sao Paulo (Brazilian Real)
+    "BR": "EURUSD=X",  # Brussels (Euro)
+    "SZ": "CNY=X",  # Shenzhen (Chinese Yuan)
+    "SS": "CNY=X",  # Shanghai (Chinese Yuan)
+    "L": "GBP=X",  # London (British Pound)
+    "PA": "EURUSD=X",  # Paris (Euro)
+    # No suffix usually means US Exchange (USD) - No FX risk.
+}
+
+
+def check_stock_specific_fx_risk(ticker):
+    """
+    Parses the ticker for its exchange suffix, finds the local currency,
+    and checks if it has collapsed >5% against the USD in the last 30 days.
+    """
+    try:
+        # Extract the suffix (e.g., 'JK' from 'LSIP.JK')
+        parts = ticker.split(".")
+        if len(parts) < 2:
+            return ""  # US Stock, no FX risk
+
+        suffix = parts[-1].upper()
+        currency_pair = EXCHANGE_FX_MAP.get(suffix)
+
+        if not currency_pair:
+            return ""  # Unknown exchange, skip FX check
+
+        fx = yf.Ticker(currency_pair)
+        hist = fx.history(period="1mo")
+        if hist.empty:
+            return ""
+
+        start_price = hist["Close"].iloc[0]
+        end_price = hist["Close"].iloc[-1]
+
+        # For pairs like USD/IDR, a HIGHER number means the IDR is weaker.
+        pct_change = ((end_price - start_price) / start_price) * 100
+
+        if pct_change > 5.0:
+            return f" [⚠️ FX DRAG: Local currency collapsing -{pct_change:.1f}%]"
+        else:
+            return ""  # Currency is stable
+
+    except Exception as e:
+        # print(f"  [DEBUG] FX Check failed for {ticker}: {e}")
+        return ""
+
+
+# ----------------------------------------------------------------------
+
+
+# --- EXISTING UPGRADE: Media Blindspot (NLP) Scanner ---
 def get_media_blindspot_tag(commodity_name):
     api_key = os.environ.get("NEWS_API_KEY")
     if not api_key:
@@ -55,7 +114,6 @@ def get_media_blindspot_tag(commodity_name):
 # --- EXISTING UPGRADE: Alpha Decay Checker ---
 def check_alpha_decay(ticker, action):
     try:
-        # Some foreign tickers need '.NS' or '.SS' for Yahoo, but we will try the raw ticker first
         stock = yf.Ticker(ticker)
         hist = stock.history(period="1mo")
         if hist.empty:
@@ -88,34 +146,28 @@ def check_options_iv(ticker_symbol):
         stock = yf.Ticker(ticker_symbol)
         exps = stock.options
 
-        # If the stock has no options market (common for foreign micro-caps), skip silently
         if not exps:
             return ""
 
-        # Get the nearest expiration date
         nearest_exp = exps[0]
         chain = stock.option_chain(nearest_exp)
 
-        # Get current stock price to find the At-The-Money (ATM) option
         hist = stock.history(period="1d")
         if hist.empty:
             return ""
         current_price = hist["Close"].iloc[-1]
 
-        # Find the call option with a strike closest to the current price
         calls = chain.calls
         calls["distance"] = abs(calls["strike"] - current_price)
         atm_call = calls.loc[calls["distance"].idxmin()]
 
         iv = atm_call["impliedVolatility"]
 
-        # Sanity check: if IV is missing or zero, skip
         if pd.isna(iv) or iv < 0.01:
             return ""
 
         iv_pct = iv * 100
 
-        # The Institutional Logic Threshold (50% IV)
         if iv_pct > 50.0:
             return f" [🚨 IV: {iv_pct:.0f}% (EXPENSIVE) -> TRADE STOCK]"
         else:
@@ -151,7 +203,6 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
     df["Datetime"] = pd.to_datetime(df["Datetime"])
     weather_df = df[df["Source"] == "Weather"].copy()
 
-    # We need the absolute latest satellite date to know what "current" means
     sat_df = df[df["Source"].isin(["Optical (S2)", "Radar (S1)"])]
     if sat_df.empty:
         print(f"[WARN] No satellite data for {commodity}")
@@ -175,14 +226,12 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
 
     if not current_opt.empty:
         if not hist_opt.empty and len(hist_opt) >= 3:
-            # We have historical memory! Calculate True Z-Score
             hist_mean = hist_opt["PSSR"].mean()
             hist_std = hist_opt["PSSR"].std()
             current_opt["PSSR_Z"] = (current_opt["PSSR"] - hist_mean) / (
                 hist_std if hist_std != 0 else np.nan
             )
         else:
-            # Fallback to rolling Z-Score if we don't have enough history yet
             current_opt["PSSR_Z"] = (
                 current_opt["PSSR"]
                 - current_opt["PSSR"].rolling(3, min_periods=1).mean()
@@ -210,14 +259,12 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
 
     if not current_rad.empty:
         if not hist_rad.empty and len(hist_rad) >= 3:
-            # We have historical memory! Calculate True Z-Score
             hist_mean = hist_rad["VH_VV_Ratio"].mean()
             hist_std = hist_rad["VH_VV_Ratio"].std()
             current_rad["Radar_Z"] = (current_rad["VH_VV_Ratio"] - hist_mean) / (
                 hist_std if hist_std != 0 else np.nan
             )
         else:
-            # Fallback to rolling Z-Score
             current_rad["Radar_Z"] = (
                 current_rad["VH_VV_Ratio"]
                 - current_rad["VH_VV_Ratio"].rolling(3, min_periods=1).mean()
@@ -368,7 +415,6 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
         else:
             matrix_key = decision
 
-        # --- QUERY MEDIA BLINDSPOT ---
         media_tag = get_media_blindspot_tag(commodity)
 
         msg = f"🚨 <b>{decision.replace('_', ' ')}: {commodity}</b> 🚨\n📅 {today_str}\n🌡️ {min_temp:.1f}°C | 📡 Z: {active_z:.2f}\n\n"
@@ -376,11 +422,13 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
         for t in matrix[matrix_key]["Trades"]:
             icon = "🔴" if t["Action"] == "SHORT" else "🟢"
 
+            # --- THE NEW SCALPEL IN ACTION ---
+            fx_warning = check_stock_specific_fx_risk(t["Ticker"])
             decay_warning = check_alpha_decay(t["Ticker"], t["Action"])
             iv_warning = check_options_iv(t["Ticker"])
 
-            # Combine all intelligence tags
-            msg += f"{icon} <b>{t['Action']}</b> {t['Ticker']}{decay_warning}{iv_warning}{media_tag} | {t['Rationale']}\n"
+            # Combine all intelligence tags into one massive data row
+            msg += f"{icon} <b>{t['Action']}</b> {t['Ticker']}{fx_warning}{decay_warning}{iv_warning}{media_tag} | {t['Rationale']}\n"
 
         print(msg.replace("<b>", "").replace("</b>", ""))
         send_telegram_alert(msg)
