@@ -11,6 +11,7 @@ import rioxarray  # noqa: F401
 import xarray as xr
 from datetime import datetime, timedelta, timezone
 from pystac_client import Client
+import pystac_client  # Added to catch specific API errors
 from sqlalchemy import create_engine, pool, text
 
 STAC_API_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
@@ -262,7 +263,6 @@ def load_band(item, band_key: str, sub_bbox: list) -> xr.DataArray:
 
 
 # --- UPGRADE: The 5-Year Time Machine ---
-# --- UPGRADE: The 5-Year Time Machine ---
 def backfill_5yr_history(config: dict, current_date: datetime):
     """Fetches the exact 30-day calendar window for the past 5 years."""
     engine = get_db_engine()
@@ -325,6 +325,7 @@ def backfill_5yr_history(config: dict, current_date: datetime):
                 f"      -> [TIME MACHINE {target_year}] Crunching chunk {chunk_idx + 1}/{total_chunks}..."
             )
 
+            # NOTE: If timeouts happen here too, we can add the same retry wrapper here!
             search_opt = catalog.search(
                 collections=["sentinel-2-l2a"],
                 bbox=s_box,
@@ -395,18 +396,38 @@ def fetch_satellite(config: dict) -> list[dict]:
     print(f"  [INFO] Processing MapReduce: {len(grid_bboxes)} chunks...")
 
     daily_aggregates = {}
+    max_stac_retries = 3
 
     for idx, s_box in enumerate(grid_bboxes):
         print(f"    -> [CHUNK {idx+1}/{len(grid_bboxes)}] Fetching Delta...")
 
-        search_opt = catalog.search(
-            collections=["sentinel-2-l2a"],
-            bbox=s_box,
-            datetime=time_range,
-            query={"eo:cloud_cover": {"lt": 20}},
-        )
+        # --- RETRY WRAPPER: OPTICAL DATA ---
+        opt_items = []
+        for attempt in range(max_stac_retries):
+            try:
+                search_opt = catalog.search(
+                    collections=["sentinel-2-l2a"],
+                    bbox=s_box,
+                    datetime=time_range,
+                    query={"eo:cloud_cover": {"lt": 20}},
+                )
+                opt_items = list(search_opt.items())
+                break  # Break out of loop on success
+            except pystac_client.exceptions.APIError as e:
+                if attempt < max_stac_retries - 1:
+                    wait_time = 2 ** (attempt + 1)
+                    print(
+                        f"      [WARN] STAC Optical Timeout on Chunk {idx+1}. Retrying in {wait_time}s..."
+                    )
+                    time.sleep(wait_time)
+                else:
+                    print(
+                        f"      [ERROR] STAC Optical API failed after {max_stac_retries} attempts. Skipping chunk."
+                    )
+            except Exception as e:
+                print(f"      [ERROR] Unexpected error during STAC Optical query: {e}")
+                break
 
-        opt_items = list(search_opt.items())
         for item in opt_items:
             date_key = item.datetime.strftime("%Y-%m-%d %H:%M")
             if date_key not in daily_aggregates:
@@ -444,10 +465,30 @@ def fetch_satellite(config: dict) -> list[dict]:
             except Exception:
                 pass
 
-        search_sar = catalog.search(
-            collections=["sentinel-1-rtc"], bbox=s_box, datetime=time_range
-        )
-        sar_items = list(search_sar.items())
+        # --- RETRY WRAPPER: RADAR DATA ---
+        sar_items = []
+        for attempt in range(max_stac_retries):
+            try:
+                search_sar = catalog.search(
+                    collections=["sentinel-1-rtc"], bbox=s_box, datetime=time_range
+                )
+                sar_items = list(search_sar.items())
+                break  # Break out of loop on success
+            except pystac_client.exceptions.APIError as e:
+                if attempt < max_stac_retries - 1:
+                    wait_time = 2 ** (attempt + 1)
+                    print(
+                        f"      [WARN] STAC SAR Timeout on Chunk {idx+1}. Retrying in {wait_time}s..."
+                    )
+                    time.sleep(wait_time)
+                else:
+                    print(
+                        f"      [ERROR] STAC SAR API failed after {max_stac_retries} attempts. Skipping chunk."
+                    )
+            except Exception as e:
+                print(f"      [ERROR] Unexpected error during STAC SAR query: {e}")
+                break
+
         for item in sar_items:
             date_key = item.datetime.strftime("%Y-%m-%d %H:%M")
             if date_key not in daily_aggregates:
