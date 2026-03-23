@@ -4,6 +4,7 @@ import pandas as pd
 import numpy as np
 import uuid
 import yfinance as yf
+import alpaca_trade_api as tradeapi
 from datetime import timedelta
 from sqlalchemy import create_engine, pool, text
 
@@ -22,17 +23,11 @@ EXCHANGE_FX_MAP = {
     "SS": "CNY=X",  # Shanghai (Chinese Yuan)
     "L": "GBP=X",  # London (British Pound)
     "PA": "EURUSD=X",  # Paris (Euro)
-    # No suffix usually means US Exchange (USD) - No FX risk.
 }
 
 
 def check_stock_specific_fx_risk(ticker):
-    """
-    Parses the ticker for its exchange suffix, finds the local currency,
-    and checks if it has collapsed >5% against the USD in the last 30 days.
-    """
     try:
-        # Extract the suffix (e.g., 'JK' from 'LSIP.JK')
         parts = ticker.split(".")
         if len(parts) < 2:
             return ""  # US Stock, no FX risk
@@ -41,7 +36,7 @@ def check_stock_specific_fx_risk(ticker):
         currency_pair = EXCHANGE_FX_MAP.get(suffix)
 
         if not currency_pair:
-            return ""  # Unknown exchange, skip FX check
+            return ""
 
         fx = yf.Ticker(currency_pair)
         hist = fx.history(period="1mo")
@@ -50,65 +45,14 @@ def check_stock_specific_fx_risk(ticker):
 
         start_price = hist["Close"].iloc[0]
         end_price = hist["Close"].iloc[-1]
-
-        # For pairs like USD/IDR, a HIGHER number means the IDR is weaker.
         pct_change = ((end_price - start_price) / start_price) * 100
 
         if pct_change > 5.0:
             return f" [⚠️ FX DRAG: Local currency collapsing -{pct_change:.1f}%]"
         else:
-            return ""  # Currency is stable
-
-    except Exception as e:
-        # print(f"  [DEBUG] FX Check failed for {ticker}: {e}")
-        return ""
-
-
-# ----------------------------------------------------------------------
-
-
-# --- EXISTING UPGRADE: Media Blindspot (NLP) Scanner ---
-def get_media_blindspot_tag(commodity_name):
-    api_key = os.environ.get("NEWS_API_KEY")
-    if not api_key:
-        return ""  # Silently skip if no API key is set
-
-    try:
-        # We extract the core commodity (e.g., "Corn" from "US Midwest Corn") to cast a better net
-        core_crop = commodity_name.split()[-1]
-
-        # Look back exactly 7 days
-        from_date = (pd.Timestamp.utcnow() - pd.Timedelta(days=7)).strftime("%Y-%m-%d")
-
-        url = "https://newsapi.org/v2/everything"
-        params = {
-            "q": f"{core_crop} AND (drought OR flood OR harvest OR weather OR frost)",
-            "from": from_date,
-            "language": "en",
-            "sortBy": "relevancy",
-            "apiKey": api_key,
-        }
-
-        resp = requests.get(url, params=params, timeout=10)
-        if resp.status_code != 200:
             return ""
-
-        data = resp.json()
-        article_count = data.get("totalResults", 0)
-
-        # The Institutional Alpha Thresholds
-        if article_count <= 2:
-            return f" [🕵️‍♂️ MEDIA BLINDSPOT: {article_count} Articles - MAX ALPHA]"
-        elif article_count <= 10:
-            return f" [🗞️ RUMORS: {article_count} Articles published]"
-        else:
-            return f" [📺 MAINSTREAM: {article_count} Articles - TRADE CROWDED]"
-
     except Exception:
         return ""
-
-
-# --------------------------------------------------
 
 
 # --- EXISTING UPGRADE: Alpha Decay Checker ---
@@ -117,27 +61,20 @@ def check_alpha_decay(ticker, action):
         stock = yf.Ticker(ticker)
         hist = stock.history(period="1mo")
         if hist.empty:
-            return ""  # Skip if Yahoo doesn't have the data
+            return ""
 
         start_price = hist["Close"].iloc[0]
         end_price = hist["Close"].iloc[-1]
         pct_change = ((end_price - start_price) / start_price) * 100
 
-        # If we want to LONG, but the crowd already pumped it 15%
         if action == "LONG" and pct_change > 15.0:
             return f" [⚠️ CROWDED: Already UP {pct_change:.1f}% this month]"
-
-        # If we want to SHORT, but the crowd already crashed it 15%
         elif action == "SHORT" and pct_change < -15.0:
             return f" [⚠️ CROWDED: Already DOWN {pct_change:.1f}% this month]"
 
-        # If it hasn't moved yet, it's a pristine trade
         return f" [✅ PRISTINE: Moved {pct_change:.1f}% this month]"
     except Exception:
         return ""
-
-
-# ----------------------------------------
 
 
 # --- EXISTING UPGRADE: Implied Volatility (Options) Scanner ---
@@ -145,7 +82,6 @@ def check_options_iv(ticker_symbol):
     try:
         stock = yf.Ticker(ticker_symbol)
         exps = stock.options
-
         if not exps:
             return ""
 
@@ -165,21 +101,18 @@ def check_options_iv(ticker_symbol):
 
         if pd.isna(iv) or iv < 0.01:
             return ""
-
         iv_pct = iv * 100
 
         if iv_pct > 50.0:
             return f" [🚨 IV: {iv_pct:.0f}% (EXPENSIVE) -> TRADE STOCK]"
         else:
             return f" [🎯 IV: {iv_pct:.0f}% (CHEAP) -> BUY OPTIONS]"
-
     except Exception:
         return ""
 
 
 # ---------------------------------------------------------
-
-
+# --- TELEGRAM HELPER ---
 def send_telegram_alert(message_text):
     token = os.environ.get("TELEGRAM_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
@@ -189,6 +122,121 @@ def send_telegram_alert(message_text):
     requests.post(
         url, json={"chat_id": chat_id, "text": message_text, "parse_mode": "HTML"}
     )
+
+
+# ---------------------------------------------------------
+# --- ALPACA PAPER TRADING EXECUTION ---
+def get_alpaca_api():
+    alpaca_key = os.environ.get("ALPACA_KEY")
+    alpaca_secret = os.environ.get("ALPACA_SECRET")
+    if not alpaca_key or not alpaca_secret:
+        return None
+    return tradeapi.REST(
+        key_id=alpaca_key,
+        secret_key=alpaca_secret,
+        base_url="https://paper-api.alpaca.markets",
+        api_version="v2",
+    )
+
+
+def execute_paper_trade(ticker, action):
+    api = get_alpaca_api()
+    if not api:
+        return
+
+    clean_ticker = ticker.split(".")[0]
+
+    # 1. Check if we already hold an open position
+    try:
+        api.get_position(clean_ticker)
+        print(f"  [ALPACA] Already holding open position for {clean_ticker}. Skipping.")
+        return
+    except tradeapi.rest.APIError as e:
+        if getattr(e, "status_code", None) != 404:
+            return
+
+    # 2. Get current price
+    try:
+        latest_trade = api.get_latest_trade(clean_ticker)
+        current_price = latest_trade.price
+    except Exception:
+        print(
+            f"  [ALPACA WARN] Could not fetch data for {clean_ticker}. Likely non-US equity."
+        )
+        return
+
+    if current_price <= 0:
+        return
+
+    # 3. Position Sizing & Bracket Math (Risking $1,000 per trade)
+    target_position_size_usd = 1000.0
+    qty = int(target_position_size_usd / current_price)
+    if qty < 1:
+        return
+
+    # Set Stop Loss / Take Profit percentages
+    if action == "LONG":
+        side = "buy"
+        tp_price = round(current_price * 1.15, 2)
+        sl_price = round(current_price * 0.90, 2)
+    elif action == "SHORT":
+        side = "sell"
+        tp_price = round(current_price * 0.85, 2)
+        sl_price = round(current_price * 1.10, 2)
+    else:
+        return
+
+    # 4. Fire the Bracket Order & Send Notification
+    try:
+        api.submit_order(
+            symbol=clean_ticker,
+            qty=qty,
+            side=side,
+            type="market",
+            time_in_force="gtc",
+            order_class="bracket",
+            take_profit=dict(limit_price=tp_price),
+            stop_loss=dict(stop_price=sl_price, limit_price=sl_price),
+        )
+
+        # Send dedicated trade execution alert
+        icon = "🐻" if action == "SHORT" else "🐂"
+        trade_msg = f"⚡ <b>PAPER TRADE EXECUTED</b> ⚡\n\n"
+        trade_msg += f"{icon} <b>Action:</b> {action} {qty}x {clean_ticker}\n"
+        trade_msg += f"💵 <b>Fill Price:</b> ~${current_price:.2f}\n"
+        trade_msg += f"🎯 <b>Take Profit:</b> ${tp_price:.2f}\n"
+        trade_msg += f"🛡️ <b>Stop Loss:</b> ${sl_price:.2f}"
+        send_telegram_alert(trade_msg)
+        print(trade_msg.replace("<b>", "").replace("</b>", ""))
+
+    except Exception as e:
+        print(f"  [ALPACA ERROR] Execution failed for {clean_ticker}: {e}")
+
+
+def report_portfolio_performance():
+    api = get_alpaca_api()
+    if not api:
+        return
+
+    try:
+        account = api.get_account()
+        equity = float(account.equity)
+
+        # Alpaca paper accounts default to a $100,000 starting balance
+        start_balance = 100000.0
+        pct_change = ((equity - start_balance) / start_balance) * 100
+
+        msg = f"📊 <b>Daily Portfolio Update</b> 📊\n\n"
+        msg += f"💰 <b>Total Equity:</b> ${equity:,.2f}\n"
+        msg += f"📈 <b>All-Time Return:</b> {pct_change:+.2f}%\n"
+        msg += f"💵 <b>Buying Power:</b> ${float(account.buying_power):,.2f}"
+
+        send_telegram_alert(msg)
+    except Exception as e:
+        print(f"  [ALPACA ERROR] Could not fetch portfolio status: {e}")
+
+
+# ---------------------------------------------------------
 
 
 def evaluate_and_execute(df: pd.DataFrame, config: dict):
@@ -303,7 +351,6 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
     ]
     min_temp = past_10d["Temperature_C"].min() if not past_10d.empty else np.nan
     max_temp = past_10d["Temperature_C"].max() if not past_10d.empty else np.nan
-    precip = past_10d["Precipitation_mm"].sum() if not past_10d.empty else np.nan
 
     # 7-Day Forecast
     future_7d = weather_df[
@@ -386,7 +433,6 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
                     }
                 ]
             )
-
             try:
                 log_data.to_sql(
                     "bot_audit_log", engine, if_exists="append", index=False
@@ -401,7 +447,6 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
                         conn.commit()
                     except Exception:
                         pass
-                print(f"  [INFO] Audit logged for {commodity} with secure PK.")
             except Exception as e:
                 print(f"  [ERROR] Audit log write failed: {e}")
 
@@ -415,20 +460,20 @@ def evaluate_and_execute(df: pd.DataFrame, config: dict):
         else:
             matrix_key = decision
 
-        media_tag = get_media_blindspot_tag(commodity)
-
         msg = f"🚨 <b>{decision.replace('_', ' ')}: {commodity}</b> 🚨\n📅 {today_str}\n🌡️ {min_temp:.1f}°C | 📡 Z: {active_z:.2f}\n\n"
 
         for t in matrix[matrix_key]["Trades"]:
             icon = "🔴" if t["Action"] == "SHORT" else "🟢"
 
-            # --- THE NEW SCALPEL IN ACTION ---
             fx_warning = check_stock_specific_fx_risk(t["Ticker"])
             decay_warning = check_alpha_decay(t["Ticker"], t["Action"])
             iv_warning = check_options_iv(t["Ticker"])
 
-            # Combine all intelligence tags into one massive data row
-            msg += f"{icon} <b>{t['Action']}</b> {t['Ticker']}{fx_warning}{decay_warning}{iv_warning}{media_tag} | {t['Rationale']}\n"
+            # --- THE NEW SCALPEL: EXECUTE IF PRISTINE ---
+            if "PRISTINE" in decay_warning:
+                execute_paper_trade(t["Ticker"], t["Action"])
+
+            msg += f"{icon} <b>{t['Action']}</b> {t['Ticker']}{fx_warning}{decay_warning}{iv_warning} | {t['Rationale']}\n"
 
         print(msg.replace("<b>", "").replace("</b>", ""))
         send_telegram_alert(msg)

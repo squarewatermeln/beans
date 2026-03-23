@@ -4,7 +4,7 @@ import glob
 import time
 import pandas as pd
 from engine.data_fetcher import fetch_satellite
-from engine.signal_processor import evaluate_and_execute
+from engine.signal_processor import evaluate_and_execute, report_portfolio_performance
 
 
 def main():
@@ -44,7 +44,13 @@ def main():
         print(f"  [INFO] Resting for 15 seconds to prevent API rate-limiting...")
         time.sleep(15)
 
-    print("\n[SUCCESS] Global Quant Engine sweep complete. Entering sleep mode.")
+    print("\n[SUCCESS] Global Quant Engine sweep complete.")
+
+    # --- NEW: Daily Portfolio Telegram Ping ---
+    print("[INFO] Generating Daily Portfolio Report...")
+    report_portfolio_performance()
+
+    print("[INFO] Entering sleep mode.")
 
 
 if __name__ == "__main__":

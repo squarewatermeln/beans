@@ -18,7 +18,6 @@ STAC_API_URL = "https://planetarycomputer.microsoft.com/api/stac/v1"
 TEST_2021_DATA = False
 
 
-# --- UPGRADE: Stateful Database Memory ---
 def get_db_engine():
     db_url = os.environ.get("DATABASE_URL")
     if not db_url:
@@ -27,7 +26,6 @@ def get_db_engine():
 
 
 def get_last_processed_date(commodity_name):
-    """Finds the last date we successfully processed this commodity."""
     engine = get_db_engine()
     if not engine:
         return None
@@ -46,7 +44,6 @@ def get_last_processed_date(commodity_name):
 
 
 def write_to_db(records):
-    """Writes the new daily MapReduce chunks directly to the database with Deduplication."""
     if not records:
         return
     engine = get_db_engine()
@@ -56,34 +53,25 @@ def write_to_db(records):
         df = pd.DataFrame(records)
         commodity = df["Commodity"].iloc[0]
 
-        # --- THE FIX: Deduplication Filter ---
-        # Fetch existing dates from the database to prevent overlap duplication
         query = f"""SELECT "Datetime", "Source" FROM public.crop_health WHERE "Commodity" = '{commodity}'"""
         try:
             existing_df = pd.read_sql(query, engine)
             if not existing_df.empty:
-                # Create a composite key (Datetime + Source) to compare
                 df["dedup_key"] = df["Datetime"] + "_" + df["Source"]
                 existing_df["dedup_key"] = (
                     existing_df["Datetime"] + "_" + existing_df["Source"]
                 )
-
-                # Keep only the rows that DO NOT already exist in the database
                 df = df[~df["dedup_key"].isin(existing_df["dedup_key"])].copy()
                 df = df.drop(columns=["dedup_key"])
         except Exception as e:
             print(f"  [DB WARN] Deduplication check skipped: {e}")
 
-        # If everything was a duplicate, stop here and don't write anything
         if df.empty:
             print("  [DB INFO] Delta fetch complete. No truly new records to append.")
             return
-        # -------------------------------------
 
-        # Generate primary keys only for the genuinely new records
         df["Record_ID"] = [str(uuid.uuid4()) for _ in range(len(df))]
 
-        # Ensure correct column names matching your Supabase table
         cols = [
             "Record_ID",
             "Commodity",
@@ -109,12 +97,10 @@ def write_to_db(records):
 
 
 def get_full_history(commodity_name, lookback_days):
-    """Fetches the complete history from the DB for the signal processor."""
     engine = get_db_engine()
     if not engine:
         return pd.DataFrame()
 
-    # We fetch back 5 years so the signal processor can do the True Z-Score math
     end_date = datetime.now(tz=timezone.utc)
     start_date = end_date - timedelta(days=(365 * 5) + 30)
     start_str = start_date.strftime("%Y-%m-%d")
@@ -133,16 +119,12 @@ def get_full_history(commodity_name, lookback_days):
         return pd.DataFrame()
 
 
-# ----------------------------------------
-
-
 def _build_time_range(config: dict, last_date=None) -> str:
     end = datetime.now(tz=timezone.utc)
 
     if TEST_2021_DATA:
         return "2021-06-15/2021-08-15"
 
-    # --- UPGRADE: The Delta Fetch ---
     if last_date:
         start = last_date - timedelta(days=1)
         print(
@@ -220,7 +202,6 @@ def fetch_weather(config: dict) -> list[dict]:
     return records
 
 
-# INCREASED CHUNK SIZE to 0.5 to massive speed up processing
 def generate_grid_chunks(bbox: list, chunk_size=0.5) -> list[list]:
     min_lon, min_lat, max_lon, max_lat = bbox
     width = max_lon - min_lon
@@ -262,9 +243,7 @@ def load_band(item, band_key: str, sub_bbox: list) -> xr.DataArray:
     return da_loaded
 
 
-# --- UPGRADE: The 5-Year Time Machine ---
 def backfill_5yr_history(config: dict, current_date: datetime):
-    """Fetches the exact 30-day calendar window for the past 5 years."""
     engine = get_db_engine()
     if not engine:
         return
@@ -272,7 +251,6 @@ def backfill_5yr_history(config: dict, current_date: datetime):
     month = current_date.month
     commodity = config["commodity_name"]
 
-    # THE FIX: Cast the text column to a TIMESTAMP so PostgreSQL can extract the month
     query = f"""
         SELECT COUNT(*) as cnt FROM public.crop_health 
         WHERE "Commodity" = '{commodity}' 
@@ -281,14 +259,14 @@ def backfill_5yr_history(config: dict, current_date: datetime):
     """
     try:
         df_check = pd.read_sql(query, engine)
-        if df_check["cnt"].iloc[0] > 10:  # We already have historical data!
+        if df_check["cnt"].iloc[0] > 10:
             print(
                 f"  [TIME MACHINE] 5-Year baseline for Month {month} already exists in DB. Skipping backfill."
             )
             return
     except Exception as e:
         print(f"  [DB ERROR] Time Machine check failed: {e}")
-        pass  # If the check fails, we proceed to backfill just in case
+        pass
 
     print(
         f"  [TIME MACHINE] Missing 5-Year historical baseline for Month {month}. Backfilling now..."
@@ -298,13 +276,9 @@ def backfill_5yr_history(config: dict, current_date: datetime):
 
     historical_records = []
 
-    # Loop through the past 5 years
     for back_year in range(1, 6):
         target_year = current_date.year - back_year
-        # Create a 30 day window around today's date in the historical year
         start = datetime(target_year, current_date.month, 1, tzinfo=timezone.utc)
-
-        # Safely handle end of month
         if current_date.month == 12:
             end = datetime(target_year + 1, 1, 1, tzinfo=timezone.utc) - timedelta(
                 days=1
@@ -324,8 +298,6 @@ def backfill_5yr_history(config: dict, current_date: datetime):
             print(
                 f"      -> [TIME MACHINE {target_year}] Crunching chunk {chunk_idx + 1}/{total_chunks}..."
             )
-
-            # NOTE: If timeouts happen here too, we can add the same retry wrapper here!
             search_opt = catalog.search(
                 collections=["sentinel-2-l2a"],
                 bbox=s_box,
@@ -361,7 +333,7 @@ def backfill_5yr_history(config: dict, current_date: datetime):
                             )
                 except Exception:
                     pass
-            time.sleep(2)  # Be polite to Microsoft
+            time.sleep(2)
 
         for date_key, vals in daily_aggregates.items():
             if vals["ndvis"] and vals["pssrs"]:
@@ -381,13 +353,9 @@ def backfill_5yr_history(config: dict, current_date: datetime):
 
 
 def fetch_satellite(config: dict) -> list[dict]:
-    # 1. Ask the Database for the last date we processed
     last_processed_date = get_last_processed_date(config["commodity_name"])
-
-    # --- Trigger the Time Machine if needed ---
     backfill_5yr_history(config, datetime.now(tz=timezone.utc))
 
-    # 2. Build the time range (Only fetch what we are missing)
     catalog = Client.open(STAC_API_URL, modifier=pc.sign_inplace)
     time_range = _build_time_range(config, last_processed_date)
     main_bbox = config["bbox"]
@@ -401,7 +369,6 @@ def fetch_satellite(config: dict) -> list[dict]:
     for idx, s_box in enumerate(grid_bboxes):
         print(f"    -> [CHUNK {idx+1}/{len(grid_bboxes)}] Fetching Delta...")
 
-        # --- RETRY WRAPPER: OPTICAL DATA ---
         opt_items = []
         for attempt in range(max_stac_retries):
             try:
@@ -412,7 +379,7 @@ def fetch_satellite(config: dict) -> list[dict]:
                     query={"eo:cloud_cover": {"lt": 20}},
                 )
                 opt_items = list(search_opt.items())
-                break  # Break out of loop on success
+                break
             except pystac_client.exceptions.APIError as e:
                 if attempt < max_stac_retries - 1:
                     wait_time = 2 ** (attempt + 1)
@@ -421,11 +388,8 @@ def fetch_satellite(config: dict) -> list[dict]:
                     )
                     time.sleep(wait_time)
                 else:
-                    print(
-                        f"      [ERROR] STAC Optical API failed after {max_stac_retries} attempts. Skipping chunk."
-                    )
+                    print(f"      [ERROR] STAC Optical API failed. Skipping chunk.")
             except Exception as e:
-                print(f"      [ERROR] Unexpected error during STAC Optical query: {e}")
                 break
 
         for item in opt_items:
@@ -465,7 +429,6 @@ def fetch_satellite(config: dict) -> list[dict]:
             except Exception:
                 pass
 
-        # --- RETRY WRAPPER: RADAR DATA ---
         sar_items = []
         for attempt in range(max_stac_retries):
             try:
@@ -473,7 +436,7 @@ def fetch_satellite(config: dict) -> list[dict]:
                     collections=["sentinel-1-rtc"], bbox=s_box, datetime=time_range
                 )
                 sar_items = list(search_sar.items())
-                break  # Break out of loop on success
+                break
             except pystac_client.exceptions.APIError as e:
                 if attempt < max_stac_retries - 1:
                     wait_time = 2 ** (attempt + 1)
@@ -482,11 +445,8 @@ def fetch_satellite(config: dict) -> list[dict]:
                     )
                     time.sleep(wait_time)
                 else:
-                    print(
-                        f"      [ERROR] STAC SAR API failed after {max_stac_retries} attempts. Skipping chunk."
-                    )
+                    print(f"      [ERROR] STAC SAR API failed. Skipping chunk.")
             except Exception as e:
-                print(f"      [ERROR] Unexpected error during STAC SAR query: {e}")
                 break
 
         for item in sar_items:
@@ -514,11 +474,9 @@ def fetch_satellite(config: dict) -> list[dict]:
             except Exception:
                 pass
 
-        # To avoid being blocked by Microsoft when doing big blocks, sleep shortly
         if opt_items or sar_items:
             time.sleep(2)
 
-    # 3. Format the NEW data we just downloaded
     new_records = []
     for date_key, vals in daily_aggregates.items():
         if vals["ndvis"] and vals["pssrs"]:
@@ -541,21 +499,15 @@ def fetch_satellite(config: dict) -> list[dict]:
                 }
             )
 
-    # 4. Write the new delta data to the database
     if new_records:
         write_to_db(new_records)
     else:
         print("  [INFO] No new satellite data found for this delta period.")
 
-    # 5. Fetch the entire history from the DB so the signal processor has the full picture
     db_history_df = get_full_history(config["commodity_name"], config["lookback_days"])
-
-    if not db_history_df.empty:
-        # Convert DB history to list of dicts to match the expected format
-        full_records = db_history_df.to_dict(orient="records")
-    else:
-        full_records = []
+    full_records = (
+        db_history_df.to_dict(orient="records") if not db_history_df.empty else []
+    )
 
     weather_records = fetch_weather(config)
-
     return full_records + weather_records
