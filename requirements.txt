@@ -1,0 +1,13 @@
+pandas
+numpy
+yfinance
+alpaca-trade-api
+alpha_vantage==2.3.1
+requests
+pystac-client
+planetary-computer
+rasterio
+rioxarray
+xarray
+sqlalchemy
+psycopg2-binary
